@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carrinho por Voz - ML</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 { color: #333; margin-bottom: 5px; }
+        p { color: #666; margin-bottom: 20px; }
+
+        /* A "Pista" do Carrinho */
+        #arena {
+            width: 600px;
+            height: 400px;
+            background-color: #fff;
+            border: 3px solid #ccc;
+            border-radius: 10px;
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        /* O Carrinho em CSS puro */
+        #carrinho {
+            width: 40px;
+            height: 60px;
+            background-color: #3498db;
+            border-radius: 5px;
+            position: absolute;
+            top: 170px; /* Centro do eixo Y (400/2 - 30) */
+            left: 280px; /* Centro do eixo X (600/2 - 20) */
+            transition: all 0.3s ease; /* Deixa o movimento suave */
+        }
+
+        /* Farol do carrinho para sabermos para onde ele aponta */
+        #farol {
+            width: 30px;
+            height: 8px;
+            background-color: #f1c40f;
+            position: absolute;
+            top: -4px;
+            left: 5px;
+            border-radius: 3px;
+        }
+
+        /* Controles do Microfone */
+        #painel-controle {
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 600px;
+            box-sizing: border-box;
+        }
+
+        button {
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        button:hover { background-color: #c0392b; }
+        button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+
+        #status {
+            margin-top: 15px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #2c3e50;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Controle de Voz via ML</h1>
+    <p>Projeto de Aprendizado de Máquina e Reconhecimento de Padrões</p>
+
+    <div id="arena">
+        <div id="carrinho">
+            <div id="farol"></div>
+        </div>
+    </div>
+
+    <div id="painel-controle">
+        <button id="btn-gravar">🎙️ Falar Comando</button>
+        <div id="status">Aguardando...</div>
+    </div>
+
+    <script>
+        // Variáveis do Carrinho
+        let posX = 280;
+        let posY = 170;
+        const velocidade = 30; // Quantos pixels ele anda por comando
+        const carrinho = document.getElementById('carrinho');
+        const statusTexto = document.getElementById('status');
+        const btnGravar = document.getElementById('btn-gravar');
+
+        // Variáveis do Microfone
+        let mediaRecorder;
+        let audioChunks = [];
+
+        // 1. Pede permissão para usar o microfone logo que a página abre
+        navigator.mediaDevices.getUserMedia({ audio: true })
+            .then(stream => {
+                mediaRecorder = new MediaRecorder(stream);
+
+                // Quando tiver dados de áudio, guarda num array
+                mediaRecorder.ondataavailable = evento => {
+                    audioChunks.push(evento.data);
+                };
+
+                // Quando parar de gravar, envia para o Python
+                mediaRecorder.onstop = () => {
+                    statusTexto.innerText = "Processando no Modelo...";
+                    statusTexto.style.color = "#f39c12"; // Laranja
+
+                    // Empacota o áudio
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                    audioChunks = []; // Limpa para a próxima gravação
+
+                    enviarParaPython(audioBlob);
+                };
+            })
+            .catch(erro => {
+                statusTexto.innerText = "Erro: Permita o acesso ao microfone!";
+                statusTexto.style.color = "red";
+                btnGravar.disabled = true;
+            });
+
+        // 2. Lógica do Botão: Grava por 1.5 segundos e para sozinho
+        btnGravar.addEventListener('click', () => {
+            if (mediaRecorder.state === "recording") return;
+
+            mediaRecorder.start();
+            btnGravar.innerText = "Gravando... Fale!";
+            btnGravar.style.backgroundColor = "#27ae60"; // Fica verde
+            statusTexto.innerText = "Escutando...";
+            statusTexto.style.color = "#27ae60";
+
+            // Para a gravação após 1.5 segundos (tempo suficiente pro librosa cortar 1.0s)
+            setTimeout(() => {
+                mediaRecorder.stop();
+                btnGravar.innerText = "🎙️ Falar Comando";
+                btnGravar.style.backgroundColor = "#e74c3c"; // Volta pro vermelho
+            }, 1500);
+        });
+
+        // 3. Envia o áudio para o servidor Flask
+        function enviarParaPython(blob) {
+            const formData = new FormData();
+            formData.append('audio', blob, 'comando.wav');
+
+            // Faz a requisição POST para o seu servidor Python (localhost:5000)
+            fetch('http://127.0.0.1:5000/prever_comando', {
+                method: 'POST',
+                body: formData
+            })
+            .then(resposta => resposta.json())
+            .then(dados => {
+                if (dados.sucesso) {
+                    const comando = dados.comando;
+                    statusTexto.innerText = `Comando Reconhecido: ${comando.toUpperCase()}`;
+                    statusTexto.style.color = "#2980b9"; // Azul
+                    moverCarrinho(comando);
+                } else {
+                    statusTexto.innerText = "Erro no servidor ML.";
+                    statusTexto.style.color = "red";
+                }
+            })
+            .catch(erro => {
+                statusTexto.innerText = "Erro de conexão. O Flask está rodando?";
+                statusTexto.style.color = "red";
+            });
+        }
+
+        // 4. Move o carrinho baseado na resposta do Python
+        function moverCarrinho(comando) {
+            if (comando === "Siga") {
+                posY -= velocidade;
+            } else if (comando === "Voltar") {
+                posY += velocidade;
+            } else if (comando === "Esquerda") {
+                posX -= velocidade;
+            } else if (comando === "Direita") {
+                posX += velocidade;
+            }
+            // Se for "Pare", ele ignora as coordenadas, ficando parado
+
+            // Limita para não sair da tela (600x400)
+            posX = Math.max(0, Math.min(600 - 40, posX));
+            posY = Math.max(0, Math.min(400 - 60, posY));
+
+            // Aplica no CSS
+            carrinho.style.left = posX + "px";
+            carrinho.style.top = posY + "px";
+        }
+    </script>
+</body>
+</html>
